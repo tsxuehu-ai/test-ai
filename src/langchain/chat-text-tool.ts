@@ -1,0 +1,48 @@
+import 'dotenv/config';
+import { tool } from "@langchain/core/tools";
+import * as z from "zod";
+import { ChatOpenAI } from "@langchain/openai";
+import { ProxyAgent, fetch as undiciFetch } from 'undici';
+
+// 忽略自签名证书错误（仅用于开发环境）
+process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0';
+
+const proxyUrl = 'http://127.0.0.1:8888';
+const proxyAgent = new ProxyAgent(proxyUrl);
+
+const getWeather = tool(
+  async (input) => {
+      console.log(`Getting weather for ${input.location}`);
+      return `It's sunny in ${input.location}.`;
+  },
+  {
+    name: "get_weather",
+    description: "Get the weather at a location.",
+    schema: z.object({
+      location: z.string().describe("The location to get the weather for"),
+    }),
+  },
+);
+
+const model = new ChatOpenAI({
+    modelName: "Qwen/Qwen2.5-7B-Instruct",
+    apiKey: process.env.SILICONFLOW_API_KEY,
+    configuration: {
+        baseURL: "https://api.siliconflow.cn/v1",
+        fetch: (url, init) => {
+            return undiciFetch(url, { ...init, dispatcher: proxyAgent } as any) as unknown as Promise<Response>;
+        },
+    }
+});
+
+const modelWithTools = model.bindTools([getWeather]);  
+
+const response = await modelWithTools.invoke("What's the weather like in Boston?");
+const toolCalls = response.tool_calls || [];
+console.log('Model response:', response.content);
+
+for (const tool_call of toolCalls) {
+  // View tool calls made by the model
+  console.log(`Tool: ${tool_call.name}`);
+  console.log(`Args:`, tool_call.args);
+}
